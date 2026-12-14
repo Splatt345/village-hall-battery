@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Village Hall Solar and Battery Calculator</title>
+<meta name="description" content="Work out what size of battery is worth adding to a village hall's solar panels, from its own smart-meter data.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Village hall solar and battery calculator</h1>
+    <p class="lede">Upload a year of your hall's half-hourly electricity data. The calculator works out, half-hour by
+      half-hour, what your solar panels generate, what the hall uses, imports and exports. It then tries batteries from
+      0 to 100&nbsp;kWh and finds the size that saves the most money over its life.</p>
+    <p class="muted small">Everything runs in your browser. Your meter data is not uploaded anywhere; only your
+      location is sent to <a href="https://open-meteo.com/">Open-Meteo</a> for weather and, if you use it, your postcode to
+      <a href="https://postcodes.io/">postcodes.io</a>.</p>
+  </header>
+
+  <form id="form" novalidate>
+    <section>
+      <h2><span class="step">1</span> Meter data</h2>
+      <label class="field">Half-hourly consumption file (CSV, as downloaded from Octopus)
+        <input type="file" id="csv" accept=".csv,text/csv" required>
+      </label>
+      <p class="muted small">Ask your supplier for "half-hourly consumption data". A full year gives the best results.
+        Octopus files also carry what each half-hour cost, which the calculator uses as your real prices.</p>
+      <p id="csv-summary" class="note" hidden></p>
+      <label class="field"><span>Half-hourly <strong>export</strong> file (optional, same format)</span>
+        <input type="file" id="export-csv" accept=".csv,text/csv">
+      </label>
+      <p class="muted small">If the hall has an export meter (a separate export MPAN) and no battery yet, download its
+        half-hourly data too. The solar the hall gives away is then measured, not estimated, which is the most
+        reliable basis for sizing a battery.</p>
+      <p id="export-summary" class="note" hidden></p>
+    </section>
+
+    <section>
+      <h2><span class="step">2</span> Location</h2>
+      <div class="row">
+        <label class="field grow">Postcode
+          <input id="postcode" autocomplete="postal-code" placeholder="e.g. SY5 0AA">
+        </label>
+        <button type="button" id="lookup" class="secondary">Find</button>
+      </div>
+      <div class="row">
+        <label class="field">Latitude <input id="lat" type="number" step="0.0001" required></label>
+        <label class="field">Longitude <input id="lon" type="number" step="0.0001" required></label>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="step">3</span> Solar panels</h2>
+      <fieldset class="choice">
+        <label><input type="radio" name="pvmode" value="existing" checked> Already installed</label>
+        <label><input type="radio" name="pvmode" value="planned"> Planned</label>
+      </fieldset>
+      <div class="row">
+        <label class="field">Size (kWp) <input id="kwp" type="number" min="0.5" step="0.1" value="10" required></label>
+        <label class="field">Roof tilt (°) <input id="tilt" type="number" min="0" max="90" step="1" value="30"></label>
+        <label class="field">Facing
+          <select id="azimuth">
+            <option value="90">East</option><option value="112">East-south-east</option>
+            <option value="135">South-east</option><option value="157">South-south-east</option>
+            <option value="180" selected>South</option><option value="202">South-south-west</option>
+            <option value="225">South-west</option><option value="247">West-south-west</option>
+            <option value="270">West</option>
+          </select>
+        </label>
+        <label class="field">Low-sun shading (°)
+          <input id="horizon" type="number" min="0" max="30" step="1" value="0">
+        </label>
+      </div>
+      <p class="muted small">Shading: how high above the horizon trees, buildings or hills block the sun.
+        0 for a clear view.</p>
+
+      <div id="existing-only">
+        <label class="field narrow">Existing battery (kWh, 0 if none)
+          <input id="existing-kwh" type="number" min="0" step="0.5" value="0">
+        </label>
+        <details>
+          <summary>Monthly meter readings (recommended)</summary>
+          <p class="muted small">From your generation and export meters. With these the model matches your real
+            monthly totals; without them it estimates from panel size and weather. Battery output is only needed if
+            you already have a battery.</p>
+          <div class="table-wrap">
+            <table id="monthly"><thead><tr><th>Month</th><th>Generated kWh</th><th>Exported kWh</th>
+              <th>Battery output kWh</th></tr></thead><tbody></tbody></table>
+          </div>
+          <p class="muted small">Upload the meter data first to fill in the months.</p>
+        </details>
+        <button type="button" id="estimate" class="secondary">Estimate the panels from my data</button>
+        <p class="muted small">Don't know the tilt, direction or size? With your meter data, location and at least 3 months
+          of generation readings, this tries every combination against your readings and real weather and fills in
+          the best match.</p>
+        <p id="estimate-result" class="note" hidden></p>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="step">4</span> Prices</h2>
+      <fieldset class="choice">
+        <label><input type="radio" name="pricemode" value="file" id="pm-file" disabled> The unit rates in my meter file</label>
+        <label><input type="radio" name="pricemode" value="fixed" checked> One fixed price</label>
+      </fieldset>
+      <div class="row">
+        <label class="field">Unit price before VAT (p/kWh) <input id="price" type="number" min="0" step="0.01" value="25"></label>
+        <label class="field">VAT on electricity
+          <select id="vat" required>
+            <option value="">Choose (see your bill)</option>
+            <option value="1">None (prices already include it)</option>
+            <option value="1.05">5% (charities, village halls, small users)</option>
+            <option value="1.2">20%</option>
+          </select></label>
+        <label class="field">Export payment (p/kWh)
+          <input id="export-price" type="number" min="0" step="0.01" value="0"></label>
+      </div>
+      <p class="muted small">Export payment: 0 if your Feed-in Tariff export is "deemed" (paid at a fixed 50% of
+        generation, whatever you export). If export is paid by meter reading (metered FIT or Smart Export Guarantee),
+        enter that rate. It matters: every kWh a battery keeps is then a kWh you are no longer paid for.</p>
+      <label class="check"><input type="checkbox" id="tou" checked> Also compare a cheap-night tariff
+        (the battery then also charges from the grid at night)</label>
+      <div class="row" id="tou-fields">
+        <label class="field">Cheap from <input id="tou-start" type="time" value="00:30" step="1800"></label>
+        <label class="field">until <input id="tou-end" type="time" value="05:30" step="1800"></label>
+        <label class="field">Cheap price (p/kWh) <input id="tou-cheap" type="number" min="0" step="0.01" value="7"></label>
+        <label class="field">Other times (p/kWh) <input id="tou-peak" type="number" min="0" step="0.01" value="27"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="step">5</span> Battery costs</h2>
+      <div class="row">
+        <label class="field">Installed price (£ per kWh) <input id="cost-kwh" type="number" min="0" step="1" placeholder="from your quotes"></label>
+        <label class="field">Fixed cost per install (£) <input id="fixed-cost" type="number" min="0" step="1" value="0"></label>
+        <label class="field">Discount rate (%/yr) <input id="discount" type="number" min="0" max="20" step="0.5" value="0"></label>
+      </div>
+      <p class="muted small">Used to find the best size. Leave the price empty to use your cheapest quote per kWh.
+        Discount rate: 0 to compare plain pounds; 3.5% is the rate HM Treasury uses for public projects.</p>
+      <h3>Quotes <span class="muted">(optional)</span></h3>
+      <div class="table-wrap">
+        <table id="quotes"><thead><tr><th>Capacity kWh</th><th>Installed price £</th><th>Supplier</th><th></th></tr></thead>
+          <tbody></tbody></table>
+      </div>
+      <button type="button" id="add-quote" class="secondary">Add a quote</button>
+      <div class="row">
+        <label class="field">Battery life (years) <input id="life" type="number" min="1" step="1" value="15"></label>
+        <label class="field">Round-trip efficiency (%) <input id="eff" type="number" min="50" max="100" step="1" value="90"></label>
+        <label class="field">Usable share of quoted kWh (%) <input id="usable" type="number" min="50" max="100" step="1" value="100"></label>
+        <label class="field">Capacity lost per year (%) <input id="fade" type="number" min="0" max="10" step="0.5" value="2"></label>
+        <label class="field">Standby power (W) <input id="standby" type="number" min="0" step="1" value="13"></label>
+      </div>
+      <p class="muted small">From the battery's datasheet if you have it. Usable share: 100 if the quote gives usable
+        capacity; some quote nominal capacity of which 80-90% is usable. Typical values: home and small commercial
+        batteries lose 2-3% of capacity a year in field studies; standby draw averages 13&nbsp;W (2-64&nbsp;W) in
+        HTW Berlin's tests.</p>
+    </section>
+
+    <button type="submit" id="run" class="primary">Work it out</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </form>
+
+  <section id="results" hidden>
+    <h2>Results</h2>
+    <div id="headline" class="headline"></div>
+
+    <h3>What would change the answer</h3>
+    <p class="muted small">The best size again with one input changed at a time (on your current tariff).</p>
+    <div class="table-wrap" id="sensitivity"></div>
+
+    <h3>Where the energy comes from and goes, per year</h3>
+    <div class="row toggles" id="flow-pick"></div>
+    <div id="flows" class="flows"></div>
+
+    <h3>Any day or week, half-hour by half-hour</h3>
+    <div class="row">
+      <label class="field">From <input type="date" id="day-start"></label>
+      <label class="field">Show
+        <select id="day-len"><option value="1">1 day</option><option value="7" selected>7 days</option>
+          <option value="14">14 days</option><option value="31">31 days</option></select></label>
+      <label class="field">With
+        <select id="day-scenario"></select></label>
+    </div>
+    <div id="day" class="chart day"></div>
+
+    <h3>Yearly saving by battery size</h3>
+    <p class="muted small">Compared with today: your current price, your existing battery (if any) as it actually
+      performs. Hover or tap the chart for values.</p>
+    <div id="legend" class="legend"></div>
+    <div id="chart" class="chart"></div>
+    <details><summary>Show as a table</summary><div class="table-wrap" id="curve-table"></div></details>
+
+    <div id="quote-results"></div>
+
+    <h3>Your year, month by month (kWh, as today)</h3>
+    <div class="table-wrap" id="monthly-results"></div>
+    <p><button type="button" id="download" class="secondary">Download the half-hourly model (CSV)</button></p>
+
+    <h3>How it works and what it assumes</h3>
+    <ul class="small" id="assumptions">
+      <li>Generation is modelled from Open-Meteo's hourly sunshine and temperature for your location, for your panels'
+        size, tilt and direction, and split into half-hours. With monthly meter readings it is scaled to match them.
+        With a half-hourly export file, what the hall gave away is measured, and generation is only used to estimate
+        how much solar the hall used directly.</li>
+      <li>Your meter shows what you import. The hall's use is import + solar used directly (+ battery output).
+        Exports happen when solar exceeds the hall's use; with monthly export readings the model matches them.</li>
+      <li>Each battery charges from solar that would otherwise be exported and covers what would otherwise be
+        imported, half-hour by half-hour. Batteries are assumed to charge and discharge at half their capacity per hour
+        (at least 3&nbsp;kW).</li>
+      <li>On the cheap-night tariff the battery also charges from the grid at night, just enough for the next day.
+        This assumes the next day's use is known, so treat those savings as the best case.</li>
+      <li>An existing battery is rated by what it actually delivered, which is often well below its label.</li>
+      <li>The best size is the one with the largest saving over the battery's life (shrinking each year by the capacity
+        loss you enter, discounted at your discount rate) minus its price and the electricity its standby draw uses.
+        Sizes within £100 of the best are shown as a range, because the curve is flat near the top.</li>
+      <li>One year of your data stands for every year: no price changes, and the hall's use and the weather repeat.
+        Change in use (a heat pump, more bookings) will change the answer.</li>
+    </ul>
+  </section>
+
+  <footer class="muted small">Developed for Shropshire Climate Action from LWVH village hall's model and data.</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
